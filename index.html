@@ -289,17 +289,28 @@ async function loadMessages() {
   channel = supa.channel('room-messages')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `room_id=eq.${ROOM_ID}` }, payload => {
       
-      // 💡 3. พอเซิร์ฟเวอร์บันทึกของจริงเสร็จแล้ว ให้เรามาหา "ข้อความจำลอง" ที่เราแปะป้ายไว้แล้วลบทิ้งซะ
+      // 💡 เมื่อข้อความจริงตอบกลับมาจากเซิร์ฟเวอร์
       if (payload.eventType === 'INSERT' && payload.new.uid === currentUser.id) {
         const tempEls = Array.from(list.querySelectorAll('[data-temp-text]'));
         const match = tempEls.find(el => el.getAttribute('data-temp-text') === (payload.new.text || ''));
+        
         if (match) {
-          match.remove();
-          nodeMap.forEach((val, key) => { if(val === match) nodeMap.delete(key); });
+          // ✨ แก้กระตุก: ไม่ลบกล่องทิ้ง แต่ "เปลี่ยนร่าง" กล่องเดิมให้เป็นของจริง
+          match.classList.remove('opacity-60', 'transition-opacity');
+          match.removeAttribute('data-temp-text');
+          
+          // ผูก ID จริงที่ได้จากเซิร์ฟเวอร์ เข้ากับกล่องเดิมที่มีอยู่แล้ว
+          nodeMap.set(payload.new.id, match);
+          
+          // อัปเดตเวลาและสถานะการอ่านให้สมบูรณ์
+          renderOrUpdate(payload.new, currentUser);
+          
+          // จบการทำงานตรงนี้เลย ไม่ต้องเอาไปวาดต่อท้ายหน้าจอใหม่ (แก้ปัญหากระตุก 100%)
+          return; 
         }
       }
 
-      // โค้ดเดิมสำหรับวาดของจริงลงจอค่ะ
+      // 💡 สำหรับข้อความจากอีกฝั่ง หรือกรณีปกติที่เพิ่งโหลดขึ้นมา
       const el = renderOrUpdate(payload.new, currentUser);
       if (payload.eventType === 'INSERT') {
         const wasAtBottom = isAtBottom(); 
