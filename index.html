@@ -295,17 +295,21 @@ async function loadMessages() {
         const match = tempEls.find(el => el.getAttribute('data-temp-text') === (payload.new.text || ''));
         
         if (match) {
-          // ✨ แก้กระตุก: ไม่ลบกล่องทิ้ง แต่ "เปลี่ยนร่าง" กล่องเดิมให้เป็นของจริง
-          match.classList.remove('opacity-60', 'transition-opacity');
+          // ✨ แก้กระตุกขั้นสุด: ไม่แตะต้องโครงสร้างกล่อง แค่ดึงความจางออกให้ค่อยๆ สว่างขึ้น
+          match.classList.remove('opacity-60'); 
           match.removeAttribute('data-temp-text');
           
-          // ผูก ID จริงที่ได้จากเซิร์ฟเวอร์ เข้ากับกล่องเดิมที่มีอยู่แล้ว
+          // ล้าง ID ชั่วคราวออก แล้วผูก ID จริงเข้าไปแทน
+          let oldId = null;
+          nodeMap.forEach((val, key) => { if (val === match) oldId = key; });
+          if (oldId) nodeMap.delete(oldId);
           nodeMap.set(payload.new.id, match);
           
-          // อัปเดตเวลาและสถานะการอ่านให้สมบูรณ์
-          renderOrUpdate(payload.new, currentUser);
+          // อัปเดตตัวเลขเวลาให้ตรงกับฐานข้อมูลเป๊ะๆ โดยพิมพ์ทับจุดเดิม
+          const timeEl = match.querySelector('.time');
+          if (timeEl) timeEl.textContent = fmtTime(payload.new.created_at);
           
-          // จบการทำงานตรงนี้เลย ไม่ต้องเอาไปวาดต่อท้ายหน้าจอใหม่ (แก้ปัญหากระตุก 100%)
+          // จบการทำงานตรงนี้เลย ไม่วาดใหม่ หน้าจอนิ่งสนิทแน่นอนค่ะ!
           return; 
         }
       }
