@@ -288,11 +288,23 @@ async function loadMessages() {
   if (channel) supa.removeChannel(channel);
   channel = supa.channel('room-messages')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `room_id=eq.${ROOM_ID}` }, payload => {
+      
+      // 💡 3. พอเซิร์ฟเวอร์บันทึกของจริงเสร็จแล้ว ให้เรามาหา "ข้อความจำลอง" ที่เราแปะป้ายไว้แล้วลบทิ้งซะ
+      if (payload.eventType === 'INSERT' && payload.new.uid === currentUser.id) {
+        const tempEls = Array.from(list.querySelectorAll('[data-temp-text]'));
+        const match = tempEls.find(el => el.getAttribute('data-temp-text') === (payload.new.text || ''));
+        if (match) {
+          match.remove();
+          nodeMap.forEach((val, key) => { if(val === match) nodeMap.delete(key); });
+        }
+      }
+
+      // โค้ดเดิมสำหรับวาดของจริงลงจอค่ะ
       const el = renderOrUpdate(payload.new, currentUser);
       if (payload.eventType === 'INSERT') {
-        const wasAtBottom = isAtBottom(); // ✨ 1. ให้ระบบจำไว้ก่อนว่าตอนนี้จอเราอยู่ล่างสุดไหม
-        list.appendChild(el); // 2. ค่อยเอาข้อความใหม่แปะลงไป
-        if (wasAtBottom || payload.new.uid === currentUser.id) scrollToLatest(true); // ✨ 3. ถ้าจออยู่ล่างสุดอยู่แล้ว ก็ให้เลื่อนลงมาอัตโนมัติเลย
+        const wasAtBottom = isAtBottom(); 
+        list.appendChild(el); 
+        if (wasAtBottom || payload.new.uid === currentUser.id) scrollToLatest(true); 
       }
     })
     .subscribe();
@@ -424,17 +436,42 @@ async function sendText(){
   const txt = textEl.value.trim(); if(!txt) return; 
   textEl.value = '';
   
-  await supa.from('messages').insert([{
+  // 💡 1. สร้างข้อความจำลอง (ร่างโคลน) วาดขึ้นจอทันที! ไม่ต้องรอเซิร์ฟเวอร์
+  const tempId = 'temp_' + Date.now();
+  const tempMsg = {
+    id: tempId,
+    uid: currentUser.id,
+    email: currentUser.email,
+    type: 'text',
+    text: txt,
+    created_at: new Date().toISOString(),
+    read_by: { [currentUser.id]: true }
+  };
+  
+  const tempEl = renderOrUpdate(tempMsg, currentUser);
+  tempEl.classList.add('opacity-60', 'transition-opacity'); // ใช้ Tailwind ทำให้จางนิดๆ จะได้รู้ว่ากำลังส่งอยู่
+  tempEl.setAttribute('data-temp-text', txt); // แปะป้ายชื่อไว้ เผื่อลบออกตอนข้อความจริงมาถึง
+  list.appendChild(tempEl);
+  scrollToLatest(true);
+
+  // 💡 2. ปล่อยให้แอปส่งข้อมูลไปฐานข้อมูลแบบเงียบๆ เบื้องหลัง (เอาคำว่า await ออก แอปจะได้ไม่หยุดรอ)
+  supa.from('messages').insert([{
     room_id: ROOM_ID,
     uid: currentUser.id,
     email: currentUser.email,
     type: 'text',
     text: txt,
     read_by: { [currentUser.id]: true }
-  }]);
+  }]).then(({ error }) => {
+     if(error) {
+       showModal('ส่งข้อความไม่สำเร็จค่ะ กรุณาลองใหม่น้า 🥺', 'ข้อผิดพลาด');
+       tempEl.remove(); // ลบร่างจำลองทิ้งถ้าเกิดส่งไม่ผ่าน
+       nodeMap.delete(tempId);
+     }
+  });
 
+  // 📧 ระบบส่งอีเมลเตือนเบื้องหลัง (โค้ดเดิมของพี่เลยค่ะ)
   if(notifyChk.checked) {
-    // 🌟 เอาลิงก์ Web App ที่ได้จาก Google Apps Script มาวางในเครื่องหมายคำพูดนี้นะคะ
     const GAS_URL = "https://script.google.com/macros/s/AKfycbyjf8ZWwIfwTMOdXnOqoCmMdUEukgotAyQmdTmbOSF0RvFIKZ12ifXpV7_Mso1Agonx4w/exec"; 
     
     fetch(GAS_URL, {
@@ -446,7 +483,7 @@ async function sendText(){
     .then(data => console.log("ส่งเมล:", data))
     .catch(err => console.error("Error:", err));
   }
-} // 🎯 วงเล็บปีกกาตัวนี้เลยค่ะที่หายไป! ไนท์เติมให้แล้วน้า
+}
 
 sendBtn.addEventListener('click', sendText);
 textEl.addEventListener('keydown', (e)=>{ if(e.key==='Enter') sendText(); });
