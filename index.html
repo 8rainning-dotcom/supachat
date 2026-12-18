@@ -140,6 +140,9 @@ function showModal(msg, title = 'แจ้งเตือน', isConfirm = false
   });
 }
 
+const TH_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
 const fmtTime = (isoString) => {
   try {
     const d = new Date(isoString);
@@ -147,6 +150,82 @@ const fmtTime = (isoString) => {
     return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
   } catch { return ''; }
 };
+
+const getDateKey = (isoString) => {
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  } catch { return ''; }
+};
+
+const fmtDateLabel = (isoString) => {
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return '';
+    const now = new Date();
+    const startOfMsg = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const startOfNow = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.round((startOfNow - startOfMsg) / 86400000);
+
+    if (diffDays === 0) return 'วันนี้';
+    if (diffDays === 1) return 'เมื่อวาน';
+
+    const base = `${TH_DAYS[d.getDay()]} ${d.getDate()} ${TH_MONTHS[d.getMonth()]}`;
+    return d.getFullYear() === now.getFullYear() ? base : `${base} ${d.getFullYear() + 543}`;
+  } catch { return ''; }
+};
+
+const fmtFullDateTime = (isoString) => {
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return '';
+    return `${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${d.getFullYear() + 543} ${fmtTime(isoString)}`;
+  } catch { return ''; }
+};
+
+function createDateDivider(isoString, dateKey) {
+  const label = fmtDateLabel(isoString);
+  const div = document.createElement('div');
+  div.className = 'date-divider w-full flex justify-center my-2 select-none pointer-events-none';
+  div.dataset.dateKey = dateKey;
+  div.dataset.dateIso = isoString;
+  div.setAttribute('role', 'separator');
+  div.setAttribute('aria-label', label);
+  div.innerHTML = `<span class="date-divider-label px-3.5 py-1 rounded-full bg-slate-900/55 backdrop-blur-md text-white text-[11px] font-medium tracking-wide shadow-sm border border-white/15"></span>`;
+  div.querySelector('.date-divider-label').textContent = label;
+  return div;
+}
+
+function appendMessageWithDate(el, isoString) {
+  const dateKey = getDateKey(isoString);
+  if (dateKey) {
+    el.dataset.dateKey = dateKey;
+    const lastKey = list.lastElementChild?.dataset?.dateKey || '';
+    if (dateKey !== lastKey) {
+      list.appendChild(createDateDivider(isoString, dateKey));
+    }
+  }
+  list.appendChild(el);
+}
+
+function refreshDateDividers() {
+  list.querySelectorAll('.date-divider').forEach(div => {
+    const label = fmtDateLabel(div.dataset.dateIso);
+    if (!label) return;
+    const span = div.querySelector('.date-divider-label');
+    if (span && span.textContent !== label) {
+      span.textContent = label;
+      div.setAttribute('aria-label', label);
+    }
+  });
+}
+
+function cleanupTrailingDivider() {
+  while (list.lastElementChild?.classList.contains('date-divider')) {
+    list.lastElementChild.remove();
+  }
+}
 const otherEmailOf = (email)=> email===USER_A ? USER_B : USER_A;
 const autolink = (txt='') => {
   // 📺 1. ดักจับลิงก์ YouTube (รองรับทั้งลิงก์สั้น youtu.be และลิงก์ยาว youtube.com)
@@ -280,7 +359,7 @@ async function loadMessages() {
     const msgs = data.reverse();
     msgs.forEach(m => {
       const el = renderOrUpdate(m, currentUser);
-      list.appendChild(el);
+      appendMessageWithDate(el, m.created_at);
     });
     scrollToLatest(false);
   }
@@ -307,7 +386,24 @@ async function loadMessages() {
           
           // อัปเดตตัวเลขเวลาให้ตรงกับฐานข้อมูลเป๊ะๆ โดยพิมพ์ทับจุดเดิม
           const timeEl = match.querySelector('.time');
-          if (timeEl) timeEl.textContent = fmtTime(payload.new.created_at);
+          if (timeEl) {
+            timeEl.textContent = fmtTime(payload.new.created_at);
+            timeEl.title = fmtFullDateTime(payload.new.created_at);
+          }
+
+          // เช็กกรณีส่งตอนข้ามเที่ยงคืนพอดี ให้ป้ายวันที่ตรงกับเวลาเซิร์ฟเวอร์
+          const serverDateKey = getDateKey(payload.new.created_at);
+          if (serverDateKey && match.dataset.dateKey !== serverDateKey) {
+            match.dataset.dateKey = serverDateKey;
+            const prevEl = match.previousElementSibling;
+            if (prevEl?.classList.contains('date-divider')) {
+              prevEl.dataset.dateKey = serverDateKey;
+              prevEl.dataset.dateIso = payload.new.created_at;
+            } else if ((prevEl?.dataset?.dateKey || '') !== serverDateKey) {
+              list.insertBefore(createDateDivider(payload.new.created_at, serverDateKey), match);
+            }
+          }
+          refreshDateDividers();
           
           // จบการทำงานตรงนี้เลย ไม่วาดใหม่ หน้าจอนิ่งสนิทแน่นอนค่ะ!
           return; 
@@ -318,7 +414,8 @@ async function loadMessages() {
       const el = renderOrUpdate(payload.new, currentUser);
       if (payload.eventType === 'INSERT') {
         const wasAtBottom = isAtBottom(); 
-        list.appendChild(el); 
+        refreshDateDividers();
+        appendMessageWithDate(el, payload.new.created_at); 
         if (wasAtBottom || payload.new.uid === currentUser.id) scrollToLatest(true); 
       }
     })
@@ -360,7 +457,7 @@ document.getElementById('list').addEventListener('scroll', async function() {
       const msgs = data.reverse();
       msgs.forEach(m => {
         const el = renderOrUpdate(m, currentUser);
-        list.appendChild(el);
+        appendMessageWithDate(el, m.created_at);
       });
 
       // 🌟 ตั้งค่าจุดเลื่อนหน้าจอให้อยู่ที่ข้อความเดิมที่พี่อ่านค้างอยู่ หน้าจอจะได้ไม่เด้งค่ะ
@@ -385,7 +482,7 @@ function renderOrUpdate(m, user){
       <div class="max-w-[85%] md:max-w-[70%] rounded-2xl px-4 py-2 flex items-end gap-2 ${bubbleColor}">
         <div class="content text-[15px] leading-relaxed break-words min-w-0 w-full"></div>
         <div class="flex items-center justify-end gap-1 flex-shrink-0 mb-0.5">
-            <span class="time text-[11px] opacity-60"></span>
+            <span class="time text-[11px] opacity-60 tabular-nums"></span>
             <span class="read-status text-[11px] text-pink-500 font-medium hidden">อ่านแล้ว</span>
         </div>
       </div>`;
@@ -411,6 +508,9 @@ function renderOrUpdate(m, user){
       }
   }
   time.textContent = fmtTime(m.created_at);
+  time.title = fmtFullDateTime(m.created_at);
+  const msgDateKey = getDateKey(m.created_at);
+  if (msgDateKey) el.dataset.dateKey = msgDateKey;
 
   const readByData = m.read_by || {};
   if (mine && Object.keys(readByData).length > 1) { 
@@ -466,7 +566,8 @@ async function sendText(){
   const tempEl = renderOrUpdate(tempMsg, currentUser);
   tempEl.classList.add('opacity-60', 'transition-opacity'); // ใช้ Tailwind ทำให้จางนิดๆ จะได้รู้ว่ากำลังส่งอยู่
   tempEl.setAttribute('data-temp-text', txt); // แปะป้ายชื่อไว้ เผื่อลบออกตอนข้อความจริงมาถึง
-  list.appendChild(tempEl);
+  refreshDateDividers();
+  appendMessageWithDate(tempEl, tempMsg.created_at);
   scrollToLatest(true);
 
   // 💡 2. ปล่อยให้แอปส่งข้อมูลไปฐานข้อมูลแบบเงียบๆ เบื้องหลัง (เอาคำว่า await ออก แอปจะได้ไม่หยุดรอ)
@@ -482,6 +583,7 @@ async function sendText(){
        showModal('ส่งข้อความไม่สำเร็จค่ะ กรุณาลองใหม่น้า 🥺', 'ข้อผิดพลาด');
        tempEl.remove(); // ลบร่างจำลองทิ้งถ้าเกิดส่งไม่ผ่าน
        nodeMap.delete(tempId);
+       cleanupTrailingDivider();
      }
   });
 
@@ -811,6 +913,9 @@ function checkAndResetIdle() {
 // ผูกระบบดักจับการขยับทุกช่องทาง
 ['click', 'keydown', 'scroll', 'touchstart', 'visibilitychange'].forEach(ev => {
   document.addEventListener(ev, checkAndResetIdle, { passive: true });
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshDateDividers();
 });
 </script>
 </body>
